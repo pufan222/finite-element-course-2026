@@ -16,11 +16,15 @@ def assemble(fs, f):
     the function space in which to solve and the right hand side
     function."""
 
-    raise NotImplementedError
+    fe = fs.element
+    mesh = fs.mesh
 
     # Create an appropriate (complete) quadrature rule.
+    Q = gauss_quadrature(fe.cell, 2 * fe.degree)
 
     # Tabulate the basis functions and their gradients at the quadrature points.
+    phi = fe.tabulate(Q.points)
+    grad_phi = fe.tabulate(Q.points, grad=True)
 
     # Create the left hand side matrix and right hand side vector.
     # This creates a sparse matrix because creating a dense one may
@@ -29,6 +33,22 @@ def assemble(fs, f):
     l = np.zeros(fs.node_count)
 
     # Now loop over all the cells and assemble A and l
+    for c in range(mesh.entity_counts[-1]):
+        nodes = fs.cell_nodes[c, :]
+        J = mesh.jacobian(c)
+        Jinv = np.linalg.inv(J)
+        detJ = np.abs(np.linalg.det(J))
+
+        dphi = grad_phi @ Jinv
+        A_local = (
+            np.einsum("qia,qja,q->ij", dphi, dphi, Q.weights)
+            + np.einsum("qi,qj,q->ij", phi, phi, Q.weights)
+        ) * detJ
+        f_at_q = np.dot(phi, f.values[nodes])
+        l_local = np.dot(phi.T, f_at_q * Q.weights) * detJ
+
+        A[np.ix_(nodes, nodes)] += A_local
+        l[nodes] += l_local
 
     return A, l
 

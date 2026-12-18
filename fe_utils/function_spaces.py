@@ -1,6 +1,7 @@
 import numpy as np
 from . import ReferenceTriangle, ReferenceInterval
 from .finite_elements import LagrangeElement, lagrange_points
+from .quadrature import gauss_quadrature
 from matplotlib import pyplot as plt
 from matplotlib.tri import Triangulation
 
@@ -23,15 +24,31 @@ class FunctionSpace(object):
         #: The :class:`~.finite_elements.FiniteElement` of this space.
         self.element = element
 
-        raise NotImplementedError
+        cell_count = mesh.entity_counts[-1]
+        self.cell_nodes = np.zeros(
+            (cell_count, element.node_count), dtype=np.int32
+        )
 
-        # Implement global numbering in order to produce the global
-        # cell node list for this space.
-        #: The global cell node list. This is a two-dimensional array in
-        #: which each row lists the global nodes incident to the corresponding
-        #: cell. The implementation of this member is left as an
-        #: :ref:`exercise <ex-function-space>`
-        self.cell_nodes = None
+        dim_offsets = np.zeros(mesh.dim + 1, dtype=np.int32)
+        for d in range(1, mesh.dim + 1):
+            dim_offsets[d] = (
+                dim_offsets[d - 1]
+                + element.nodes_per_entity[d - 1] * mesh.entity_counts[d - 1]
+            )
+
+        for delta in range(mesh.dim + 1):
+            n_delta = element.nodes_per_entity[delta]
+            if n_delta == 0:
+                continue
+            adj = (
+                np.arange(cell_count, dtype=np.int32)[:, np.newaxis]
+                if delta == mesh.dim
+                else mesh.adjacency(mesh.dim, delta)
+            )
+            for eps, local_nodes in element.entity_nodes[delta].items():
+                global_start = dim_offsets[delta] + adj[:, eps] * n_delta
+                for k, local_node in enumerate(local_nodes):
+                    self.cell_nodes[:, local_node] = global_start + k
 
         #: The total number of nodes in the function space.
         self.node_count = np.dot(element.nodes_per_entity, mesh.entity_counts)
@@ -187,4 +204,17 @@ class Function(object):
 
         :result: The integral (a scalar)."""
 
-        raise NotImplementedError
+        fs = self.function_space
+        fe = fs.element
+        mesh = fs.mesh
+
+        Q = gauss_quadrature(fe.cell, fe.degree)
+        phi = fe.tabulate(Q.points)
+
+        integral = 0.0
+        for c in range(mesh.entity_counts[-1]):
+            detJ = np.abs(np.linalg.det(mesh.jacobian(c)))
+            local_vals = self.values[fs.cell_nodes[c, :]]
+            integral += np.dot(np.dot(phi, local_vals), Q.weights) * detJ
+
+        return float(integral)

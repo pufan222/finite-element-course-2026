@@ -87,6 +87,12 @@ class Mesh(object):
         #: :class:`Mesh` is composed.
         self.cell = (0, ReferenceInterval, ReferenceTriangle)[self.dim]
 
+        from .finite_elements import LagrangeElement
+
+        self._grad_psi = LagrangeElement(self.cell, 1).tabulate(
+            np.zeros((1, self.dim)), grad=True
+        )[0]
+
     def adjacency(self, dim1, dim2):
         """Return the set of `dim2` entities adjacent to each `dim1`
         entity. For example if `dim1==2` and `dim2==1` then return the list of
@@ -127,7 +133,7 @@ class Mesh(object):
         :result: The Jacobian for cell ``c``.
         """
 
-        raise NotImplementedError
+        return self.vertex_coords[self.cell_vertices[c, :], :].T @ self._grad_psi
 
 
 class UnitIntervalMesh(Mesh):

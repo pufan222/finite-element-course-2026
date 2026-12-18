@@ -1,4 +1,5 @@
 import itertools
+import math
 import numpy as np
 from .reference_elements import ReferenceInterval, ReferenceTriangle
 
@@ -22,21 +23,24 @@ def lagrange_points(cell, degree):
     if degree == 0:
         return np.full((1, cell.dim), 1.0 / (cell.dim + 1), dtype=np.double)
 
-    vert_indices = [(0,) * cell.dim] + [
-        tuple(degree if j == i else 0 for j in range(cell.dim))
-        for i in range(cell.dim)
-    ]
-    vert_set = set(vert_indices)
-    other_indices = [
-        idx
-        for idx in itertools.product(range(degree + 1), repeat=cell.dim)
-        if sum(idx) <= degree and idx not in vert_set
-    ]
+    points = []
+    for d in range(cell.dim + 1):
+        for i in sorted(cell.topology[d].keys()):
+            entity_verts = cell.topology[d][i]
+            if d == 0:
+                points.append(cell.vertices[entity_verts[0]])
+                continue
+            for tail in itertools.product(range(1, degree), repeat=d):
+                lam0 = degree - sum(tail)
+                if lam0 >= 1:
+                    weights = (lam0,) + tail
+                    pt = sum(
+                        w * cell.vertices[v]
+                        for w, v in zip(weights, entity_verts)
+                    ) / degree
+                    points.append(pt)
 
-    return np.array(
-        [[x / degree for x in idx] for idx in vert_indices + other_indices],
-        dtype=np.double,
-    )
+    return np.array(points, dtype=np.double)
 
 
 def vandermonde_matrix(cell, degree, points, grad=False):
@@ -200,8 +204,20 @@ class LagrangeElement(FiniteElement):
         """
 
         nodes = lagrange_points(cell, degree)
+        entity_nodes = {}
+        offset = 0
+        for d in range(cell.dim + 1):
+            entity_nodes[d] = {}
+            count = (
+                math.comb(degree - 1, d)
+                if degree >= 1
+                else (1 if d == cell.dim else 0)
+            )
+            for i in sorted(cell.topology[d].keys()):
+                entity_nodes[d][i] = list(range(offset, offset + count))
+                offset += count
         # Use lagrange_points to obtain the set of nodes.  Once you
         # have obtained nodes, the following line will call the
         # __init__ method on the FiniteElement class to set up the
         # basis coefficients.
-        super(LagrangeElement, self).__init__(cell, degree, nodes)
+        super(LagrangeElement, self).__init__(cell, degree, nodes, entity_nodes)
